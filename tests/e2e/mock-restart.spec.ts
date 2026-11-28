@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { startFakeNode, type FakeNode } from './helpers/fake-node';
+import { allowFakeHost, submitSignInLink, useFakeDirectory } from './helpers/extension';
 
 /**
  * RESTART RECOVERY against a mimicked node: the case that matters most for the
@@ -52,10 +53,9 @@ test.describe('Restart recovery against a mimicked node', () => {
     const popup = await ctx.newPage();
     await popup.goto(`chrome-extension://${id}/index.html#/main`);
     await popup.waitForURL(/login/);
-    await popup.evaluate((d) => localStorage.setItem('_domain', d), node.origin);
-    await popup.locator('input[name="username"]').fill('ci@fake.local');
-    await popup.locator('input[name="password"]').fill('anything');
-    await popup.getByRole('button', { name: /^sign in$/i }).click();
+    await useFakeDirectory(ctx, node.origin);
+    await allowFakeHost(popup);
+    await submitSignInLink(popup, `${node.origin}/?login_token=test-code`);
     await expect(popup.getByTestId('conn-dot')).toHaveAttribute('data-state', 'on', { timeout: 20_000 });
 
     // Restart Chrome. The new browser opens NO extension page.

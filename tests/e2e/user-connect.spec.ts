@@ -1,4 +1,4 @@
-import { test, expect } from './helpers/extension';
+import { test, expect, seedTestAgent } from './helpers/extension';
 
 /**
  * A USER CONNECTS THE EXTENSION TO A NODE.
@@ -47,7 +47,7 @@ test.describe('User connect', () => {
     const body = await res.json();
     expect(
       body.otp_sent,
-      'this customer has login_otp_enabled — the extension cannot complete a 2-step login',
+      'this customer has login_otp_enabled — the stack test fixture requires a session',
     ).toBeFalsy();
     expect(body.token, 'user_login returned no token').toBeTruthy();
     expect(body.user?.uuid, 'user_login returned no user uuid').toBeTruthy();
@@ -60,10 +60,7 @@ test.describe('User connect', () => {
    * session that looks fine until the first notification never arrives.
    */
   test('a user logs in and the extension holds the session', async ({ popupPage }) => {
-    await popupPage.evaluate((d) => localStorage.setItem('_domain', d), DOMAIN);
-    await popupPage.locator('input[name="username"]').fill(USERNAME);
-    await popupPage.locator('input[name="password"]').fill(PASSWORD);
-    await popupPage.getByRole('button', { name: /^sign in$/i }).click();
+    await seedTestAgent(popupPage, DOMAIN, USERNAME, PASSWORD);
 
     await expect(popupPage).toHaveURL(/main/, { timeout: 15_000 });
 
@@ -78,18 +75,15 @@ test.describe('User connect', () => {
   });
 
   /**
-   * The node the user TYPED has to win over the one baked into the build.
+   * The stack test domain has to win over the one baked into the build.
    * config.ts still ships a hardcoded API_ENDPOINT (900.nimbusip.com) as the
-   * background worker's fallback, so an extension that ignored the typed domain
+   * background worker's fallback, so an extension that ignored the test domain
    * would still log in — against someone else's node — and only reveal it by
    * subscribing to the wrong server. `_cable_url` is set before connect() is
    * awaited, so this holds whether or not /cable is routed on this node yet.
    */
-  test('the background worker targets <ws|wss>://<typed domain>/cable', async ({ context, popupPage }) => {
-    await popupPage.evaluate((d) => localStorage.setItem('_domain', d), DOMAIN);
-    await popupPage.locator('input[name="username"]').fill(USERNAME);
-    await popupPage.locator('input[name="password"]').fill(PASSWORD);
-    await popupPage.getByRole('button', { name: /^sign in$/i }).click();
+  test('the background worker targets <ws|wss>://<test domain>/cable', async ({ context, popupPage }) => {
+    await seedTestAgent(popupPage, DOMAIN, USERNAME, PASSWORD);
     await expect(popupPage).toHaveURL(/main/, { timeout: 15_000 });
 
     let [sw] = context.serviceWorkers();
@@ -105,7 +99,7 @@ test.describe('User connect', () => {
     );
 
     expect(cableUrl, 'background worker never reached the realtime connect step').not.toBeNull();
-    // http -> ws, https -> wss: the worker follows the typed domain's scheme
+    // http -> ws, https -> wss: the worker follows the test domain's scheme
     // (47ba1e0). Rewriting both to wss asserts the behaviour that change removed.
     const expected = normalize(DOMAIN)
       .replace(/^http:\/\//, 'ws://')

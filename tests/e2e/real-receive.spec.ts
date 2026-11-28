@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { chromium, expect, test } from '@playwright/test';
 import { publishNats } from '../../scripts/nats-publish.mjs';
+import { seedTestAgent } from './helpers/extension';
 
 const extension = resolve(import.meta.dirname, '../../dist');
 
@@ -41,13 +42,10 @@ test('answering the configured queue opens a tab for the signed-in agent', async
       const id = new URL(worker.url()).host;
       const popup = await context.newPage();
       await popup.goto(`chrome-extension://${id}/index.html#/login`);
-      await popup.evaluate(({ domain, cable }) => {
-        localStorage.setItem('_domain', domain);
+      await popup.evaluate((cable) => {
         if (cable) localStorage.setItem('_cable', cable);
-      }, { domain, cable: process.env.TEST_CABLE_URL });
-      await popup.locator('input[name="username"]').fill(username);
-      await popup.locator('input[name="password"]').fill(password);
-      await popup.getByRole('button', { name: /^sign in$/i }).click();
+      }, process.env.TEST_CABLE_URL);
+      await seedTestAgent(popup, domain, username, password);
       await expect(popup).toHaveURL(/#\/main/, { timeout: 20_000 });
       await expect(popup.getByTestId('conn-dot')).toHaveAttribute('data-state', 'on', { timeout: 30_000 });
 

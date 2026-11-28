@@ -31,6 +31,8 @@ export default defineManifest(() => {
     // storage: the worker's own copy of the session (sessionStore.js);
     // alarms: wakes a worker Chrome stopped, so it reconnects (restart recovery).
     permissions: ['tabs', 'storage', 'alarms'],
+    host_permissions: ['https://voipappz.com/*', 'https://*.voipappz.io/*'],
+    optional_host_permissions: ['https://*/*'],
     // 116: from here incoming socket traffic keeps the worker alive.
     minimum_chrome_version: '116',
     action: { default_popup: 'index.html', default_title: CONFIG.PAGE_TITLE },

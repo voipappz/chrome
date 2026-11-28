@@ -1,124 +1,145 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import {
-  Alert, Box, Button, CircularProgress, IconButton, InputAdornment, TextField, Typography,
-} from '@mui/material';
-import VisibilityOutlined from '@mui/icons-material/VisibilityOutlined';
-import VisibilityOffOutlined from '@mui/icons-material/VisibilityOffOutlined';
-import { login } from '../api.js';
-import { endpoint, rememberCredentials, rememberedCredentials, rememberSession, cableEndpoint } from '../session.js';
+import { Alert, Box, Button, CircularProgress, TextField, Typography } from '@mui/material';
+import { redeemSignInLink, resolveSignInLink } from '../api.js';
+import { rememberSession, cableEndpoint } from '../session.js';
 import { buildStamp, buildStampDetail } from '../buildStamp.js';
 import { tellWorker } from './useWorker.js';
 
-// The sign-in, laid out like the web app's user sign-in (voipappz/app
-// src/components/Login/UserLogin.jsx): a centred title and subtitle, outlined
-// "Email or extension" and password fields with show/hide, one full-width
-// contained button with a spinner, the error inline above the form. No logo.
+async function readQr(file) {
+  const { default: decodeQr } = await import('jsqr');
+  const image = await createImageBitmap(file);
+  try {
+    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const result = decodeQr(data, width, height);
+    if (!result) throw new Error('No QR code found. Try an image that shows the whole code.');
+    return result.data;
+  } finally {
+    image.close();
+  }
+}
+
+function serverPermission(domain) {
+  return { origins: [`https://${new URL(domain).hostname}/*`] };
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
-  // Prefilled rather than auto-submitted: a wrong stored password would
-  // otherwise burn a login attempt on every popup open with no way to fix it.
-  const [form, setForm] = useState(rememberedCredentials);
+  const input = useRef(null);
+  const [link, setLink] = useState('');
+  const [pending, setPending] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
 
-  const field = (name) => ({
-    name,
-    value: form[name],
-    onChange: (e) => { setError(''); setForm((f) => ({ ...f, [name]: e.target.value })); },
-  });
+  const completeSignIn = async (signInLink) => {
+    setPending(null);
+    const data = await redeemSignInLink(signInLink);
+    const { domain } = signInLink;
+    rememberSession(domain, { token: data.token, userUuid: data.user.uuid });
+    tellWorker({ event: 'login', data: { ...data, user_uuid: data.user.uuid }, domain, cable: cableEndpoint() });
+    navigate('/main', { state: { user: data.user } });
+  };
 
-  const onSubmit = async (e) => {
-    e.preventDefault();
-    if (!form.username?.trim() || !form.password) {
-      setError('Enter your email or extension and your password.');
-      return;
-    }
+  const runSignIn = async (action) => {
+    if (loading) return;
     setLoading(true);
     setError('');
-    const domain = endpoint();
     try {
-      const data = await login(form.username.trim(), form.password);
-      rememberCredentials(form.username.trim(), form.password);
-      rememberSession(domain, { token: data.token, userUuid: data.user.uuid });
-      // The worker has no storage of the popup's, so it is handed the session
-      // to open the socket with (and keeps its own copy for restarts).
-      tellWorker({ event: 'login', data: { ...data, user_uuid: data.user.uuid }, domain, cable: cableEndpoint() });
-      navigate('/main', { state: { user: data.user } });
+      await action();
     } catch (err) {
-      setError(err.message || 'Sign in failed');
+      setError(err.message || 'Sign-in failed. Try a new link or QR code.');
     } finally {
       setLoading(false);
     }
   };
 
+  const signIn = (file) => runSignIn(async () => {
+    setPending(null);
+    const signInLink = await resolveSignInLink(file ? await readQr(file) : link);
+    if (chrome.permissions && !(await chrome.permissions.contains(serverPermission(signInLink.domain)))) {
+      setPending(signInLink);
+      return;
+    }
+    await completeSignIn(signInLink);
+  });
+
+  const approveServer = () => runSignIn(async () => {
+    const granted = await chrome.permissions.request(serverPermission(pending.domain));
+    if (!granted) throw new Error('Allow access to your server to finish signing in.');
+    await completeSignIn(pending);
+  });
+
   return (
     <Box sx={{ width: 380, boxSizing: 'border-box', minHeight: 360, px: 4, py: 4, bgcolor: 'background.paper', display: 'flex', flexDirection: 'column' }}>
       <Typography component="h1" sx={{ fontWeight: 600, fontSize: '1.6rem', textAlign: 'center', color: '#1a2b4c', mb: 1 }}>
-        Welcome back
+        Sign in
       </Typography>
       <Typography variant="body2" sx={{ textAlign: 'center', color: 'text.secondary', mb: 3 }}>
-        Sign in to get your screen pops and call status.
+        Paste your one-time sign-in link or use a QR image from Admin → Users → Sign-in QR.
       </Typography>
 
       {error && (
         <Alert severity="error" sx={{ mb: 2 }} data-testid="login-error">{error}</Alert>
       )}
 
-      <Box component="form" noValidate onSubmit={onSubmit}>
+      <Box component="form" noValidate onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
         <TextField
-          {...field('username')}
-          label="Email or extension"
-          placeholder="you@example.com or 2300"
-          variant="outlined"
+          name="sign-in-link"
+          label="Sign-in link"
+          value={link}
+          onChange={(event) => { setError(''); setPending(null); setLink(event.target.value); }}
+          onPaste={(event) => {
+            const image = Array.from(event.clipboardData.files).find((file) => file.type.startsWith('image/'));
+            if (image) { event.preventDefault(); void signIn(image); }
+          }}
           fullWidth
           autoFocus
-          // text, not email: an extension number is a valid sign-in too.
-          type="text"
-          autoComplete="username"
-          sx={{ mb: 2.5 }}
-          inputProps={{ 'aria-label': 'Email or extension' }}
-        />
-        <TextField
-          {...field('password')}
-          label="Password"
-          placeholder="Your password"
-          variant="outlined"
-          fullWidth
-          type={showPassword ? 'text' : 'password'}
-          autoComplete="current-password"
-          inputProps={{ 'aria-label': 'Password' }}
-          InputProps={{
-            endAdornment: (
-              <InputAdornment position="end">
-                <IconButton
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  onClick={() => setShowPassword((v) => !v)}
-                  edge="end"
-                  size="small"
-                >
-                  {showPassword ? <VisibilityOffOutlined fontSize="small" /> : <VisibilityOutlined fontSize="small" />}
-                </IconButton>
-              </InputAdornment>
-            ),
-          }}
+          autoComplete="off"
+          disabled={loading}
+          inputProps={{ spellCheck: false }}
         />
         <Button
           type="submit"
           variant="contained"
           fullWidth
           size="large"
-          disabled={loading}
+          disabled={loading || !link.trim()}
           startIcon={loading ? <CircularProgress size={20} color="inherit" /> : null}
-          sx={{ mt: 3, py: 1.25, fontWeight: 600, textTransform: 'none', borderRadius: 2 }}
+          sx={{ mt: 2, py: 1.25, fontWeight: 600, textTransform: 'none', borderRadius: 2 }}
         >
-          {loading ? 'Signing in...' : 'Sign in'}
+          {loading ? 'Signing in…' : 'Sign in'}
         </Button>
+        {pending && (
+          <Box sx={{ mt: 2 }}>
+            <Typography variant="body2">Allow Chrome to connect to {pending.domain}.</Typography>
+            <Button fullWidth variant="outlined" disabled={loading} onClick={approveServer} sx={{ mt: 1, textTransform: 'none' }}>
+              Allow server access
+            </Button>
+          </Box>
+        )}
+        <Button fullWidth disabled={loading} onClick={() => input.current.click()} sx={{ mt: 1, textTransform: 'none' }}>
+          Use QR image
+        </Button>
+        <input
+          ref={input}
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          aria-label="Sign-in QR image"
+          hidden
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = '';
+            if (file) void signIn(file);
+          }}
+        />
       </Box>
 
-      {/* Which build and whose, on the sign-in because a server that moved
-          fails here, before anyone reaches the main popup. */}
       <Typography title={buildStampDetail()} data-testid="build-stamp"
         sx={{ mt: 'auto', pt: 3, textAlign: 'center', fontSize: 11, letterSpacing: '0.04em', color: 'text.disabled', userSelect: 'text' }}>
         {buildStamp()}

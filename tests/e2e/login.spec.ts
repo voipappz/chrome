@@ -1,4 +1,4 @@
-import { test, expect } from './helpers/extension';
+import { test, expect, seedTestAgent } from './helpers/extension';
 
 const DOMAIN   = process.env.TEST_DOMAIN   ?? '';
 const USERNAME = process.env.TEST_USERNAME ?? '';
@@ -6,53 +6,13 @@ const PASSWORD = process.env.TEST_PASSWORD ?? '';
 
 const NEED_CREDS = 'set TEST_DOMAIN, TEST_USERNAME, and TEST_PASSWORD to run this test';
 
-// The login form no longer asks for a domain — the extension talks to one
-// host, `CONFIG.API_ENDPOINT`. `_domain` is its runtime override, and seeding
-// it is how a spec aims the extension somewhere other than that default.
-const useDomain = (page, domain) =>
-  page.evaluate((d) => localStorage.setItem('_domain', d), domain);
-const usernameInput = (page) => page.locator('input[name="username"]');
-const passwordInput = (page) => page.locator('input[name="password"]');
-const loginButton   = (page) => page.getByRole('button', { name: /^sign in$/i });
-const logoutButton  = (page) => page.getByRole('button', { name: /logout/i });
+const signInLink = (page) => page.getByRole('textbox', { name: 'Sign-in link' });
+const logoutButton = (page) => page.getByRole('button', { name: /logout/i });
 
 async function loginWith(page, domain, username, password) {
-  await useDomain(page, domain);
-  await usernameInput(page).fill(username);
-  await passwordInput(page).fill(password);
-  await loginButton(page).click();
+  await seedTestAgent(page, domain, username, password);
   await expect(page).toHaveURL(/main/, { timeout: 15_000 });
 }
-
-// ─── Login page ────────────────────────────────────────────────────────────────
-
-test.describe('Login page', () => {
-  test('renders username and password fields, and no domain field', async ({ popupPage }) => {
-    // Asserted absent, not merely unused: the endpoint is configuration now,
-    // and a field left on screen would invite someone to type a host that
-    // nothing reads.
-    await expect(popupPage.locator('input[name="domain"]')).toHaveCount(0);
-    await expect(usernameInput(popupPage)).toBeVisible();
-    await expect(passwordInput(popupPage)).toBeVisible();
-    await expect(loginButton(popupPage)).toBeVisible();
-  });
-
-  test('invalid credentials show error snackbar', async ({ popupPage }) => {
-    test.skip(!DOMAIN, 'set TEST_DOMAIN to run this test');
-
-    await useDomain(popupPage, DOMAIN);
-    await usernameInput(popupPage).fill('invalid@test.com');
-    await passwordInput(popupPage).fill('wrongpassword');
-    await loginButton(popupPage).click();
-
-    await expect(popupPage.locator('[role="alert"]')).toBeVisible({ timeout: 10_000 });
-  });
-
-  test('valid credentials navigate to main', async ({ popupPage }) => {
-    test.skip(!DOMAIN || !USERNAME || !PASSWORD, NEED_CREDS);
-    await loginWith(popupPage, DOMAIN, USERNAME, PASSWORD);
-  });
-});
 
 // ─── Main page (post-login) ────────────────────────────────────────────────────
 
@@ -113,7 +73,7 @@ test.describe('Main page (post-login)', () => {
   test('logout navigates back to login', async ({ popupPage }) => {
     await logoutButton(popupPage).click();
     await expect(popupPage).toHaveURL(/login/, { timeout: 10_000 });
-    await expect(usernameInput(popupPage)).toBeVisible();
+    await expect(signInLink(popupPage)).toBeVisible();
   });
 });
 

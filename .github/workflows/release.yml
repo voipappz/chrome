@@ -39,21 +39,20 @@ jobs:
         id: pw
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
-        id: pw-cache
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
-      - if: steps.pw-cache.outputs.cache-hit != 'true'
+      - name: Install Chromium and system dependencies
         run: npx playwright install --with-deps chromium
 
       # Each customer's build, tested as it ships: the version is in the
-      # manifest, the offline specs pass on it, its own cable answers, a wrong
-      # password gets its own server's refusal, and -- where that customer's
-      # test agent is in the secrets -- a real sign-in turns the cable green.
-      # The voipappz sign-in is REQUIRED: no release that cannot log in.
+      # manifest, offline specs pass, its own cable answers, and the routing
+      # directory delivers an invalid sign-in code to the tenant's QR endpoint.
+      # The VoipAppz test agent is required to verify an authenticated socket.
       - name: Build, test and zip each customer
         env:
           EXT_VERSION: ${{ steps.v.outputs.version }}
+          TEST_LIVE_QR_ROUTING: '1'
           VOIPAPPZ_USER: ${{ secrets.TEST_USERNAME }}
           VOIPAPPZ_PASS: ${{ secrets.TEST_PASSWORD }}
           NIMBUS_USER: ${{ secrets.NIMBUS_TEST_USERNAME }}
