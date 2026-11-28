@@ -57,11 +57,28 @@ build, with an Emotion cache that mirrors styles for the Hebrew main page.
 | --- | --- |
 | `mock-realtime` | Nothing. A fake HTTPS node with `/auth/user_login` and `/cable`, started by the spec. |
 | `login`, `user-connect` | `TEST_DOMAIN`, `TEST_USERNAME`, `TEST_PASSWORD`. The USER login (users table), not the account one. |
-| `real-receive` | `TEST_RECEIVE=1`, driven by a shell harness. |
+| `real-receive` | A test queue with an enabled Chrome rule, an assigned agent, and an API/Cable deployment that executes the rule. See below. |
 
 ```
 make e2e SPEC=login TEST_DOMAIN=https://switch.voipappz.io TEST_USERNAME=... TEST_PASSWORD=...
 ```
+
+### Queue screen pop
+
+Set `TEST_RECEIVE=1`, `TEST_DOMAIN`, the test agent's `TEST_USERNAME` and
+`TEST_PASSWORD`, and `TEST_SCREEN_POP_URL` to the exact HTTPS URL saved on
+the test queue's Chrome rule. Set `TEST_CABLE_URL` if Cable is on a separate
+origin. Run `make e2e SPEC=real-receive` with one of these setups:
+
+- **Real call:** Set `SCREEN_POP_READY_FILE` to a new file in a private
+  directory. When it appears, answer a call to the test queue as the agent
+  signed into the extension. Crystal publishes the event from the call.
+- **Event replay:** Set `TEST_NATS_URL` to your isolated broker's WebSocket
+  URL and set `TEST_NODE_UUID`, `TEST_ENVIRONMENT_UUID`, and `TEST_QUEUE_UUID`
+  to the test queue's identifiers. Supply `NATS_TOKEN` or
+  `NATS_USER`/`NATS_PASSWORD` if needed. The publisher needs access to
+  `call_events`. The spec replays Crystal's answer event and checks that a
+  new tab opens on the configured URL.
 
 ## Releases
 

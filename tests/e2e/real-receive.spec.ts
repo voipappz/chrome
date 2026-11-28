@@ -1,88 +1,92 @@
-import { test, expect, chromium } from '@playwright/test';
-import * as path from 'path';
-import * as os from 'os';
-import * as fs from 'fs';
+import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { resolve } from 'node:path';
+import { chromium, expect, test } from '@playwright/test';
+import { publishNats } from '../../scripts/nats-publish.mjs';
 
-const EXT = path.resolve(import.meta.dirname, '../../dist');
-const DOMAIN = process.env.TEST_DOMAIN!;
-const USER = process.env.TEST_USERNAME!;
-const PASS = process.env.TEST_PASSWORD!;
-const READY_FILE = process.env.SCREEN_POP_READY_FILE ?? '';
+const extension = resolve(import.meta.dirname, '../../dist');
 
-/**
- * The screen pop, end to end, against a REAL stack — no mocks anywhere.
- *
- *   voipappz-api ──NATS instruction load──> Elixir
- *   va-crystal ──Cable CallEvents─────────> Elixir /cable
- *                                           └─> this extension ──> a tab opens
- *
- * Ruby owns the loaded instruction; Elixir matches and executes it against the
- * enriched Crystal event; the extension only opens what it is told. This
- * asserts the whole chain without making TypeScript inspect Cable itself.
- *
- * Gated on TEST_RECEIVE=1 and coordinated through SCREEN_POP_READY_FILE. This
- * file owns only the browser side: it logs in, waits for `/cable`, writes
- * the verified user UUID to a private coordination file, and observes the tab.
- * A platform-side driver must load the Ruby instruction and publish the
- * enriched CallEvents message after that file appears.
- *
- * TEST_DOMAIN may be http (a plain local server) or https (behind a proxy that
- * terminates TLS) — the worker follows the scheme, and a mismatch there is a
- * socket that silently never opens.
- */
-test('an incoming call opens the agent tab in the extension', async () => {
-  test.skip(process.env.TEST_RECEIVE !== '1' || !READY_FILE,
-    'run through scripts/screen-pop-e2e.sh (see the comment above)');
+function required(name: string) {
+  const value = process.env[name];
+  if (!value) throw new Error(`Set ${name} for the queue screen-pop test`);
+  return value;
+}
 
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-elixir-'));
-  const ctx = await chromium.launchPersistentContext(dir, {
-    headless: false,
-    args: ['--headless=new', '--no-sandbox', '--ignore-certificate-errors',
-           `--disable-extensions-except=${EXT}`, `--load-extension=${EXT}`],
-  });
+test.describe.configure({ retries: 0 });
+
+test('answering the configured queue opens a tab for the signed-in agent', async () => {
+  test.skip(process.env.TEST_RECEIVE !== '1', 'set TEST_RECEIVE=1 with a configured test queue');
+  test.setTimeout(150_000);
+
+  const domain = required('TEST_DOMAIN');
+  const username = required('TEST_USERNAME');
+  const password = required('TEST_PASSWORD');
+  const expectedUrl = new URL(required('TEST_SCREEN_POP_URL')).href;
+  const server = process.env.TEST_NATS_URL;
+  const queue = server ? required('TEST_QUEUE_UUID') : '';
+  const environment = server ? required('TEST_ENVIRONMENT_UUID') : '';
+  const node = server ? required('TEST_NODE_UUID') : '';
+  const readyFile = server ? '' : required('SCREEN_POP_READY_FILE');
+  const dir = mkdtempSync(resolve(tmpdir(), 'pw-queue-screen-pop-'));
+
   try {
-    let [sw] = ctx.serviceWorkers();
-    if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
-    const id = sw.url().split('/')[2];
+    const context = await chromium.launchPersistentContext(dir, {
+      headless: false,
+      args: ['--headless=new', '--no-sandbox', `--disable-extensions-except=${extension}`,
+        `--load-extension=${extension}`],
+    });
+    try {
+      const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 15_000 });
+      const id = new URL(worker.url()).host;
+      const popup = await context.newPage();
+      await popup.goto(`chrome-extension://${id}/index.html#/login`);
+      await popup.evaluate(({ domain, cable }) => {
+        localStorage.setItem('_domain', domain);
+        if (cable) localStorage.setItem('_cable', cable);
+      }, { domain, cable: process.env.TEST_CABLE_URL });
+      await popup.locator('input[name="username"]').fill(username);
+      await popup.locator('input[name="password"]').fill(password);
+      await popup.getByRole('button', { name: /^sign in$/i }).click();
+      await expect(popup).toHaveURL(/#\/main/, { timeout: 20_000 });
+      await expect(popup.getByTestId('conn-dot')).toHaveAttribute('data-state', 'on', { timeout: 30_000 });
 
-    const page = await ctx.newPage();
-    await page.goto(`chrome-extension://${id}/index.html#/main`);
-    await page.waitForURL(/login/);
-    await page.evaluate((d) => localStorage.setItem('_domain', d), DOMAIN);
-    await page.locator('input[name="username"]').fill(USER);
-    await page.locator('input[name="password"]').fill(PASS);
-    await page.getByRole('button', { name: /^sign in$/i }).click();
-    await expect(page).toHaveURL(/main/, { timeout: 20_000 });
+      const user = await popup.evaluate(() => localStorage.getItem('_id'));
+      if (!user) throw new Error('The agent login returned no user UUID');
+      const existingPages = new Set(context.pages());
+      await context.route((url) => url.href === expectedUrl, (route) => route.fulfill({ body: 'Screen-pop test' }));
+      if (server) {
+        const call = randomUUID();
+        // SessionCallCenter#event_record_json publishes user.answer to call_events.
+        await publishNats({
+          server,
+          subject: 'call_events',
+          message: {
+            type: 'call',
+            type_uuid: call,
+            action: 'user.answer',
+            created_at: String(Math.floor(Date.now() / 1000)),
+            occurred_at: new Date().toISOString(),
+            call_uuid: call,
+            environment_uuid: environment,
+            node_uuid: node,
+            user_uuid: user,
+            metadata: { call_uuid: call, environment_uuid: environment, queue_name: queue, user_uuid: user },
+          },
+        });
+      } else {
+        writeFileSync(readyFile, `${user}\n`, { mode: 0o600, flag: 'wx' });
+        console.log('Chrome is ready. Answer a call to the configured test queue as this agent.');
+      }
 
-    const uuid = await page.evaluate(() => localStorage.getItem('_id'));
-    console.log('  logged in, user_uuid =', uuid);
-
-    // The socket must be OPEN before publishing: the relay does not replay, so
-    // anything sent before the subscription lands is simply not delivered.
-    const live = await sw.evaluate(() => new Promise<boolean>((resolve) => {
-      const ok = () => { const s = (self as any)._cable; return !!s && s.readyState === 1; };
-      if (ok()) return resolve(true);
-      const i = setInterval(() => { if (ok()) { clearInterval(i); resolve(true); } }, 300);
-      setTimeout(() => { clearInterval(i); resolve(false); }, 20_000);
-    }));
-    console.log('  realtime socket open:', live);
-    expect(live, 'worker never opened /cable').toBe(true);
-
-    // Arm the browser assertion before telling the shell driver which user is
-    // ready. The driver publishes the enriched event through CallEvents;
-    // TypeScript neither invokes Ruby nor connects to NATS/Cable.
-    const contactId = 'contact-4242';
-    expect(uuid, 'login stored no user UUID').toBeTruthy();
-    const opened = ctx.waitForEvent('page', { timeout: 90_000 });
-    fs.writeFileSync(READY_FILE, `${uuid}\n`, { mode: 0o600 });
-    console.log('  browser ready for the screen-pop event');
-
-    const tab = await opened;
-    await tab.waitForURL(/contact-4242/, { timeout: 15_000, waitUntil: 'commit' });
-    console.log('  extension opened:', tab.url());
-    expect(tab.url()).toContain(contactId);
+      await expect.poll(
+        () => context.pages().filter((page) => !existingPages.has(page)).map((page) => page.url()),
+        { timeout: server ? 20_000 : 75_000, message: 'The queue answer did not open the configured URL' },
+      ).toContain(expectedUrl);
+    } finally {
+      await context.close();
+    }
   } finally {
-    await ctx.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
   }
 });
