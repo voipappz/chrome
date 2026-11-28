@@ -23,9 +23,18 @@ Node 22 comes from `mise.toml`; every target runs through `mise exec`.
 
 ## How it works
 
+Generate a **Sign-in QR** from Admin → Users. Copy the one-time link into the
+extension or use a QR image. The **Device QR** dialog also offers
+**Copy phone and Chrome link**. Open that link to see the phone QR, or paste
+it into the extension to sign in. The extension checks the portal address with
+`voipappz.com`, redeems the code on the registered server, and uses that
+server for API requests and Cable.
+Chrome asks for site access if the registered server is outside the VoipAppz
+domains already granted to the extension.
+
 ```
 popup (index.html)            service worker (background.js)        server
-  login  ── POST /auth/user_login ─────────────────────────────────▶  API
+  login  ── route via voipappz.com, then POST /auth/user_qr_login ──▶  API
   main   ── runtime port {event:"login", token} ─▶ WebSocket ──────▶  node /cable (ActionCable)
          ◀── {event:"realtime"|"call"} ──────────  ◀── Notifications ──  ◀── NATS
                                                    tab:new → chrome.tabs.create(url)
@@ -44,9 +53,8 @@ popup (index.html)            service worker (background.js)        server
   own token and streams only that agent's notifications. NATS checks a fixed
   username and password, which a Chrome extension cannot keep secret. Cable is
   NATS-backed, so the events are the same.
-- **The hosts** are `CONFIG.API_ENDPOINT` and `CONFIG.CABLE_URL` (empty means
-  `<API>/cable`) in `src/config.js`. `localStorage._domain` and `_cable`
-  override them at runtime; that is how the e2e specs aim at a fake node.
+- **The hosts** for a new sign-in come from the central directory. The server
+  chosen at sign-in supplies both the API and its `/cable` endpoint.
 
 The popup's theme (`src/popup/theme.js`) keeps the indigo look of the Angular
 build, with an Emotion cache that mirrors styles for the Hebrew main page.
@@ -86,4 +94,4 @@ origin. Run `make e2e SPEC=real-receive` with one of these setups:
 
 ## Customers
 
-One build per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). It sets where the extension logs in, its cable, and its name (`Nimbus14`, `VoipAppz14`). Add a customer there; CI and releases build and check each one against its own server.
+One branded build per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). The build sets the extension name and the server used by that customer's live checks. Sign-in uses the portal registered for the link or QR, regardless of the build's name.

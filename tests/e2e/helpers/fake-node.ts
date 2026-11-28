@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
  * A MIMICKED VoIPAppz node: one HTTPS server that plays both halves the
  * extension talks to —
  *
- *   POST /auth/user_login   -> a canned {token, user:{uuid}} session (the API)
+ *   POST /auth/user_qr_login -> a canned {token, user:{uuid}} session (the API)
  *   GET  /cable (websocket) -> the node's ActionCable: welcome, confirms the
  *                              subscriptions, then Notifications messages
  *                              pushed by the test
@@ -55,23 +55,19 @@ export async function startFakeNode(): Promise<FakeNode> {
         'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       };
       if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
-      if (req.method === 'POST' && req.url?.startsWith('/auth/user_login')) {
-        // As strict as the real API (voipappz-api lib/endpoints/auth.rb): it
-        // reads params, i.e. a form body or the query string, and answers a
-        // JSON body 406 "Empty email field". The query string is refused here
-        // too: it would put the password in every access log.
+      if (req.method === 'POST' && req.url === '/auth/user_qr_login') {
         let raw = '';
         req.on('data', (c) => { raw += c; });
         req.on('end', () => {
           const form = String(req.headers['content-type'] || '').startsWith('application/x-www-form-urlencoded')
             ? new URLSearchParams(raw) : new URLSearchParams();
-          if (req.url !== '/auth/user_login' || !form.get('email') || !form.get('password')) {
-            res.writeHead(406, { 'Content-Type': 'application/json', ...cors });
-            res.end(JSON.stringify({ id: 'not_acceptable', message: 'Empty email field' }));
+          if (form.get('token') !== 'test-code') {
+            res.writeHead(401, { 'Content-Type': 'application/json', ...cors });
+            res.end(JSON.stringify({ message: 'Invalid sign-in code' }));
             return;
           }
           res.writeHead(200, { 'Content-Type': 'application/json', ...cors });
-          res.end(JSON.stringify({ token: 'ci-fake-token', user: { uuid: userUuid, name: 'CI Agent', email: form.get('email') } }));
+          res.end(JSON.stringify({ token: 'ci-fake-token', user: { uuid: userUuid, name: 'CI Agent' } }));
         });
         return;
       }

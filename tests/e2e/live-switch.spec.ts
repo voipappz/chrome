@@ -5,6 +5,7 @@ import * as os from 'os';
 import * as fs from 'fs';
 import { execFileSync } from 'child_process';
 import { customerConfig } from '../../src/customers.js';
+import { seedTestAgent, submitSignInLink } from './helpers/extension';
 
 /**
  * THE REAL SWITCH, the way an agent uses it: the built extension in a real
@@ -13,8 +14,8 @@ import { customerConfig } from '../../src/customers.js';
  * the socket and confirmed Notifications, i.e. a screen pop could arrive.
  *
  * Needs TEST_USERNAME / TEST_PASSWORD (an agent's USER login; CI reads them
- * from the repository secrets) and is skipped without them. No _domain
- * override: this is the build's own configuration, end to end.
+ * from the repository secrets) to seed a real agent session. The invalid-code
+ * check also exercises the central directory without any credentials.
  */
 const EXT = path.resolve(import.meta.dirname, '../../dist');
 // The customer the extension in dist/ was built for (EXT_CUSTOMER): its own
@@ -41,18 +42,14 @@ test.describe(`Live: the real ${C.CUSTOMER} server (${C.API_ENDPOINT})`, () => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  // No credential needed: a wrong password must come back as the server's own
-  // refusal, shown in the popup -- proof the build's sign-in reaches ITS API
-  // from the extension (address, TLS, CORS), not just that the server is up.
-  test('a wrong password gets the server\'s own refusal in the popup', async () => {
+  test('the routed server refuses an invalid sign-in link', async () => {
+    test.skip(process.env.TEST_LIVE_QR_ROUTING !== '1', 'enable the live QR routing check after the directory is deployed');
     let [sw] = ctx.serviceWorkers();
     if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
     const popup = await ctx.newPage();
-    await popup.goto(`chrome-extension://${sw.url().split('/')[2]}/index.html#/login`);
-    await popup.locator('input[name="username"]').fill(`nobody-${Date.now()}@example.invalid`);
-    await popup.locator('input[name="password"]').fill('not-the-password');
-    await popup.getByRole('button', { name: /^sign in$/i }).click();
-    await expect(popup.getByTestId('login-error')).toHaveText(/invalid email or password/i, { timeout: 15_000 });
+    await popup.goto('chrome-extension://' + sw.url().split('/')[2] + '/index.html#/login');
+    await submitSignInLink(popup, C.API_ENDPOINT + '/?login_token=invalid-live-test-code');
+    await expect(popup.getByTestId('login-error')).toHaveText(/invalid sign-in code/i, { timeout: 15_000 });
     await popup.close();
   });
 
@@ -65,9 +62,7 @@ test.describe(`Live: the real ${C.CUSTOMER} server (${C.API_ENDPOINT})`, () => {
     const popup = await ctx.newPage();
     await popup.goto(`chrome-extension://${id}/index.html#/main`);
     await popup.waitForURL(/login/);
-    await popup.locator('input[name="username"]').fill(USER);
-    await popup.locator('input[name="password"]').fill(PASS);
-    await popup.getByRole('button', { name: /^sign in$/i }).click();
+    await seedTestAgent(popup, C.API_ENDPOINT, USER, PASS);
 
     // A refused login shows the API's message instead of moving on.
     await expect(popup, 'the switch did not accept the login').toHaveURL(/main/, { timeout: 20_000 });

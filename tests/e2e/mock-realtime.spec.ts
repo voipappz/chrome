@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as os from 'os';
 import * as fs from 'fs';
 import { startFakeNode, type FakeNode } from './helpers/fake-node';
+import { allowFakeHost, submitSignInLink, useFakeDirectory } from './helpers/extension';
 import { callFrameFor } from './helpers/worker';
 
 /**
@@ -40,10 +41,9 @@ test.describe('Realtime against a mimicked node', () => {
     page = await ctx.newPage();
     await page.goto(`chrome-extension://${id}/index.html#/main`);
     await page.waitForURL(/login/);
-    await page.evaluate((d) => localStorage.setItem('_domain', d), node.origin);
-    await page.locator('input[name="username"]').fill('ci@fake.local');
-    await page.locator('input[name="password"]').fill('anything');
-    await page.getByRole('button', { name: /^sign in$/i }).click();
+    await useFakeDirectory(ctx, node.origin);
+    await allowFakeHost(page);
+    await submitSignInLink(page, `${node.origin}/?login_token=test-code`);
     await expect(page).toHaveURL(/main/, { timeout: 20_000 });
 
     // Live means the socket is welcomed and Notifications is confirmed: only

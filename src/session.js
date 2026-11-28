@@ -29,11 +29,12 @@ const USERNAME = '_username';
 const PASSWORD = '_password';
 
 export function healStaleSession() {
+  forgetCredentials();
   const source = localStorage.getItem(SOURCE);
   if (!source || source === CONFIG.API_ENDPOINT) return;
 
   console.warn(`[session] endpoint moved ${source} → ${CONFIG.API_ENDPOINT}, dropping the old session`);
-  [DOMAIN, SOURCE, TOKEN, ID, USERNAME, PASSWORD].forEach((key) => localStorage.removeItem(key));
+  [DOMAIN, SOURCE, TOKEN, ID].forEach((key) => localStorage.removeItem(key));
 }
 
 /**
@@ -61,6 +62,7 @@ export function cableEndpoint() {
 
 /** Called on a successful login: stores the session and the endpoint it belongs to. */
 export function rememberSession(domain, { token, userUuid }) {
+  localStorage.removeItem(CABLE);
   localStorage.setItem(TOKEN, token);
   localStorage.setItem(ID, userUuid);
   localStorage.setItem(DOMAIN, domain);
@@ -81,28 +83,8 @@ export function forgetSession() {
   forgetCredentials();
 }
 
-/**
- * Remembered sign-in, prefilled into the login form.
- *
- * A stored PASSWORD is a real trade: extension localStorage is plaintext on
- * disk, readable by anyone with the profile directory or devtools on this
- * extension. It is kept because signing in on every popup open is the thing
- * this replaces, and it is dropped by logout and by healStaleSession() along
- * with the rest of the session, so it never outlives the server it belongs to.
- */
-export function rememberCredentials(username, password) {
-  localStorage.setItem(USERNAME, username || '');
-  localStorage.setItem(PASSWORD, password || '');
-}
-
-export function rememberedCredentials() {
-  return {
-    username: localStorage.getItem(USERNAME) || '',
-    password: localStorage.getItem(PASSWORD) || '',
-  };
-}
-
-export function forgetCredentials() {
+// Remove credentials left on disk by a build with password sign-in.
+function forgetCredentials() {
   localStorage.removeItem(USERNAME);
   localStorage.removeItem(PASSWORD);
 }

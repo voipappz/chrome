@@ -1,4 +1,5 @@
 import { CONFIG } from './config.js';
+import { endpoint, isAuthenticated } from './session.js';
 
 /**
  * Which build this is, and whose.
@@ -18,7 +19,7 @@ export function buildStamp() {
 
 /** The stamp plus the address it points at, for a tooltip. */
 export function buildStampDetail() {
-  return `${buildStamp()} — ${CONFIG.API_ENDPOINT}`;
+  return `${buildStamp()} — ${isAuthenticated() ? endpoint() : 'voipappz.com'}`;
 }
 
 function manifestVersion() {

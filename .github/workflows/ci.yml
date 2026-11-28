@@ -1,9 +1,8 @@
 # Lint, unit tests, build, then the offline e2e specs in a real Chrome with the
 # built extension loaded. Same steps as `make test` locally.
 #
-# The e2e here is the offline suite: a fake node started by the spec, so no
-# server, credentials or secrets. The live specs (real user, real switch) need
-# their env and run by hand; see README.md.
+# The offline specs cover QR and link sign-in with a fake directory and node.
+# Live QR routing can be enabled once the directory is deployed.
 name: CI
 
 on:
@@ -11,6 +10,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      live_qr_routing:
+        description: Check the deployed sign-in directory
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,6 +27,8 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    env:
+      TEST_LIVE_QR_ROUTING: ${{ inputs.live_qr_routing && '1' || '0' }}
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v2
@@ -39,11 +45,10 @@ jobs:
         id: pw
         run: echo "version=$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v4
-        id: pw-cache
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-chromium
-      - if: steps.pw-cache.outputs.cache-hit != 'true'
+      - name: Install Chromium and system dependencies
         run: npx playwright install --with-deps chromium
 
       # Extensions only load in Chrome's "new" headless mode, which the specs
@@ -68,16 +73,16 @@ jobs:
           NATS_TOKEN: ${{ secrets.NATS_TOKEN }}
         run: npm run test:e2e -- live-switch
 
-      # The nimbus build against nimbus-prod: its cable answers, and a wrong
-      # password gets nimbus's own refusal in the popup (no credential needed);
-      # a real nimbus sign-in runs once NIMBUS_TEST_* secrets exist.
-      - name: Nimbus build — live against nimbus-prod.voipappz.io
+      # Run the QR and link checks on the Nimbus build as shipped, then check
+      # Nimbus Cable and the optional deployed sign-in directory.
+      - name: Nimbus build — offline sign-in tests and live Cable
         env:
           EXT_CUSTOMER: nimbus
           TEST_USERNAME: ${{ secrets.NIMBUS_TEST_USERNAME }}
           TEST_PASSWORD: ${{ secrets.NIMBUS_TEST_PASSWORD }}
         run: |
           npm run build
+          npx playwright test mock-sign-in
           node scripts/check-live-cable.mjs
           npx playwright test live-switch
 

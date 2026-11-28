@@ -13,7 +13,7 @@ Sec-WebSocket-Protocol: actioncable-v1-json
 
 - `CABLE_URL` is `wss://<API host>/cable` unless `CONFIG.CABLE_URL` (or
   `localStorage._cable`) names another; the scheme follows the API's.
-- The token is the one `POST /auth/user_login` returned. Browsers cannot set
+- The token is the one `POST /auth/user_qr_login` returned. Browsers cannot set
   headers on a WebSocket handshake, so it goes in the query, as the app's own
   cable client does. It is masked in every log line.
 - The subprotocol is required: without it the server drops the socket before
