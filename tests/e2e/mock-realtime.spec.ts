@@ -43,7 +43,7 @@ test.describe('Realtime against a mimicked node', () => {
     await page.waitForURL(/login/);
     await useFakeDirectory(ctx, node.origin);
     await allowFakeHost(page);
-    await submitSignInLink(page, `${node.origin}/?login_token=test-code`);
+    await submitSignInLink(page);
     await expect(page).toHaveURL(/main/, { timeout: 20_000 });
 
     // Live means the socket is welcomed and Notifications is confirmed: only

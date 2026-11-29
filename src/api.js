@@ -45,30 +45,74 @@ function secureOrigin(url) {
   return url.origin;
 }
 
-export async function resolveSignInLink(value) {
-  const link = parseUrl(value.trim());
-  const origin = secureOrigin(link);
-  const deviceLink = /^\/tasks\/qrcode_extension\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.png$/i.test(link?.pathname || '');
-  const codes = deviceLink ? new URLSearchParams(link.hash.slice(1)) : link?.searchParams;
-  const tokens = codes?.getAll('login_token') ?? [];
-  if (!origin || (link.pathname !== '/' && !deviceLink) || tokens.length !== 1 || !tokens[0]) {
-    if (deviceLink || link?.protocol === 'csc:') {
-      throw new Error('In the Device QR dialog, choose Copy phone and Chrome link.');
-    }
-    throw new Error('Use the link or QR from the VoipAppz Sign-in QR dialog.');
-  }
+// Chrome signs in exactly like the phone: the same Device QR, the same
+// voipappz.com provisioning, the same Custom Tab sign-in.
+const DIRECTORY = 'https://voipappz.com';
+const DEVICE_QR = /^\/tasks\/qrcode_extension\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.png$/i;
+const USE_DEVICE_QR = 'Use the Device QR link or image (the same one the phone app scans).';
 
-  // The central directory gets only the portal origin. The tenant receives
-  // the one-time token in a POST body, and redirects cannot forward it.
-  const route = await request('/api/acrobits', {
-    server: 'https://voipappz.com',
-    params: { action: 'extension_route', origin },
-    auth: false,
-    redirect: 'error',
-  });
-  const domain = secureOrigin(parseUrl(route?.api_origin));
-  if (domain !== origin) throw new Error('This sign-in link does not match a VoipAppz server.');
-  return { domain, token: tokens[0] };
+export async function decodeQrImage(blob) {
+  const { default: decodeQr } = await import('jsqr');
+  const image = await createImageBitmap(blob);
+  try {
+    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+    const canvas = new OffscreenCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
+    const result = decodeQr(data, width, height);
+    if (!result) throw new Error('No QR code found. Try an image that shows the whole code.');
+    return result.data;
+  } finally {
+    image.close();
+  }
+}
+
+// csc:<cloud_username>:<cloud_password>@<cloud id> -- the phone's provisioning code.
+function parseDeviceCode(text) {
+  const match = /^csc:([^:@\s]+):([^@\s]+)@\S+$/.exec(String(text).trim());
+  if (!match) throw new Error(USE_DEVICE_QR);
+  return { cloud_username: match[1], cloud_password: match[2] };
+}
+
+async function deviceCode(input, decode) {
+  if (typeof input !== 'string') return parseDeviceCode(await decode(input));
+  const value = input.trim();
+  if (value.startsWith('csc:')) return parseDeviceCode(value);
+  const link = parseUrl(value);
+  if (!secureOrigin(link) || !DEVICE_QR.test(link.pathname)) throw new Error(USE_DEVICE_QR);
+  const res = await fetch(link, { credentials: 'omit', redirect: 'error' });
+  if (res.status === 401) throw new Error('This Device QR link has expired. Open the Device QR again and copy a new link.');
+  if (!res.ok) throw new Error(`Could not load the Device QR (HTTP ${res.status}).`);
+  return parseDeviceCode(await decode(await res.blob()));
+}
+
+const XML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+function xmlField(xml, tag) {
+  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`).exec(String(xml));
+  return match ? match[1].trim().replace(/&(amp|lt|gt|quot|apos);/g, (_, name) => XML_ENTITIES[name]) : '';
+}
+
+/**
+ * Device QR (link, image or csc: text) -> { domain, token }:
+ *   1. GET voipappz.com/api/acrobits?cloud_username&cloud_password -> the device's SIP account
+ *   2. GET voipappz.com/api/acrobits?action=tab -> redirects to <portal>/auth/tab?login_token=...
+ * redeemSignInLink then trades the one-time token for a session on that portal.
+ */
+export async function resolveSignInLink(input, { decode = decodeQrImage } = {}) {
+  const code = await deviceCode(input, decode);
+  const xml = await request('/api/acrobits', { server: DIRECTORY, params: code, auth: false });
+  const account = { domain: xmlField(xml, 'host'), username: xmlField(xml, 'username'), password: xmlField(xml, 'password') };
+  if (!account.domain || !account.username || !account.password) throw new Error('This device is not set up for sign-in.');
+
+  const tab = await fetch(`${DIRECTORY}/api/acrobits?${new URLSearchParams({ action: 'tab', ...account })}`, { credentials: 'omit' });
+  const landed = parseUrl(tab.url);
+  const domain = secureOrigin(landed);
+  const token = landed?.searchParams.get('login_token');
+  if (!domain || domain === DIRECTORY || !token) {
+    throw new Error(tab.ok ? 'The server did not return a sign-in code.' : `Device sign-in is unavailable (HTTP ${tab.status}).`);
+  }
+  return { domain, token };
 }
 
 export async function redeemSignInLink({ domain, token }) {
@@ -77,6 +121,35 @@ export async function redeemSignInLink({ domain, token }) {
   });
   if (!data?.token || !data.user?.uuid) throw new Error('The server did not return a user session.');
   return data;
+}
+
+function brandingImage(value, server) {
+  try {
+    const url = new URL(value, server);
+    return secureOrigin(url) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export async function loadPortalBranding(server, signal) {
+  try {
+    const response = await fetch(new URL('/tasks/customer_portal_data', server), {
+      credentials: 'omit', redirect: 'error', signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const name = typeof data?.logo_title === 'string' ? data.logo_title.trim() : '';
+    const color = typeof data?.logo_color === 'string' ? data.logo_color.trim() : '';
+    return {
+      name,
+      color: /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(color) ? color : '',
+      logo: typeof data?.logo_url === 'string' && data.logo_url.trim() ? brandingImage(data.logo_url, server) : '',
+      icon: typeof data?.logo_icon === 'string' && data.logo_icon.trim() ? brandingImage(data.logo_icon, server) : '',
+    };
+  } catch {
+    return null;
+  }
 }
 
 export const getUser = (uuid) => request(`/api/users/${uuid}`);

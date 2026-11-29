@@ -6,30 +6,11 @@ import { rememberSession, cableEndpoint } from '../session.js';
 import { buildStamp, buildStampDetail } from '../buildStamp.js';
 import { tellWorker } from './useWorker.js';
 
-async function readQr(file) {
-  const { default: decodeQr } = await import('jsqr');
-  const image = await createImageBitmap(file);
-  try {
-    const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.width * scale));
-    canvas.height = Math.max(1, Math.round(image.height * scale));
-    const context = canvas.getContext('2d');
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const { data, width, height } = context.getImageData(0, 0, canvas.width, canvas.height);
-    const result = decodeQr(data, width, height);
-    if (!result) throw new Error('No QR code found. Try an image that shows the whole code.');
-    return result.data;
-  } finally {
-    image.close();
-  }
-}
-
 function serverPermission(domain) {
   return { origins: [`https://${new URL(domain).hostname}/*`] };
 }
 
-export default function LoginPage() {
+export default function LoginPage({ branding }) {
   const navigate = useNavigate();
   const input = useRef(null);
   const [link, setLink] = useState('');
@@ -61,7 +42,7 @@ export default function LoginPage() {
 
   const signIn = (file) => runSignIn(async () => {
     setPending(null);
-    const signInLink = await resolveSignInLink(file ? await readQr(file) : link);
+    const signInLink = await resolveSignInLink(file || link);
     if (chrome.permissions && !(await chrome.permissions.contains(serverPermission(signInLink.domain)))) {
       setPending(signInLink);
       return;
@@ -77,11 +58,16 @@ export default function LoginPage() {
 
   return (
     <Box sx={{ width: 380, boxSizing: 'border-box', minHeight: 360, px: 4, py: 4, bgcolor: 'background.paper', display: 'flex', flexDirection: 'column' }}>
-      <Typography component="h1" sx={{ fontWeight: 600, fontSize: '1.6rem', textAlign: 'center', color: '#1a2b4c', mb: 1 }}>
+      {branding?.logo && (
+        <Box component="img" src={branding.logo} alt={branding.name || 'Customer logo'} referrerPolicy="no-referrer"
+          onError={(event) => { event.currentTarget.hidden = true; }}
+          sx={{ maxWidth: '65%', height: 42, objectFit: 'contain', alignSelf: 'center', mb: 2 }} />
+      )}
+      <Typography component="h1" sx={{ fontWeight: 600, fontSize: '1.6rem', textAlign: 'center', color: 'primary.dark', mb: 1 }}>
         Sign in
       </Typography>
       <Typography variant="body2" sx={{ textAlign: 'center', color: 'text.secondary', mb: 3 }}>
-        Paste your one-time sign-in link or use a QR image from Admin → Users → Sign-in QR.
+        Paste the Device QR link or image: the same one the phone app scans.
       </Typography>
 
       {error && (
@@ -91,7 +77,7 @@ export default function LoginPage() {
       <Box component="form" noValidate onSubmit={(event) => { event.preventDefault(); void signIn(); }}>
         <TextField
           name="sign-in-link"
-          label="Sign-in link"
+          label="Device QR link"
           value={link}
           onChange={(event) => { setError(''); setPending(null); setLink(event.target.value); }}
           onPaste={(event) => {
@@ -130,7 +116,7 @@ export default function LoginPage() {
           ref={input}
           type="file"
           accept="image/png,image/jpeg,image/webp"
-          aria-label="Sign-in QR image"
+          aria-label="Device QR image"
           hidden
           onChange={(event) => {
             const file = event.target.files?.[0];

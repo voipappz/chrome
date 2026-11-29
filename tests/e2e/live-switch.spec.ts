@@ -42,14 +42,14 @@ test.describe(`Live: the real ${C.CUSTOMER} server (${C.API_ENDPOINT})`, () => {
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  test('the routed server refuses an invalid sign-in link', async () => {
-    test.skip(process.env.TEST_LIVE_QR_ROUTING !== '1', 'enable the live QR routing check after the directory is deployed');
+  test('the live directory refuses an unknown device', async () => {
+    test.skip(process.env.TEST_LIVE_QR_ROUTING !== '1', 'set TEST_LIVE_QR_ROUTING=1 to call the live voipappz.com directory');
     let [sw] = ctx.serviceWorkers();
     if (!sw) sw = await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
     const popup = await ctx.newPage();
     await popup.goto('chrome-extension://' + sw.url().split('/')[2] + '/index.html#/login');
-    await submitSignInLink(popup, C.API_ENDPOINT + '/?login_token=invalid-live-test-code');
-    await expect(popup.getByTestId('login-error')).toHaveText(/invalid sign-in code/i, { timeout: 15_000 });
+    await submitSignInLink(popup, 'csc:unknown.invalid:00000000-0000-0000-0000-000000000000@VOIPAPPZ-SEALED');
+    await expect(popup.getByTestId('login-error')).toHaveText(/invalid username/i, { timeout: 15_000 });
     await popup.close();
   });
 

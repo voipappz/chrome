@@ -19,6 +19,9 @@ export const test = base.extend<{
       args: [
         '--headless=new',
         '--no-sandbox',
+        // The sign-in redirect lands on the self-signed fake node (Playwright
+        // does not route redirected requests), as in mock-realtime.spec.ts.
+        '--ignore-certificate-errors',
         `--disable-extensions-except=${EXTENSION_PATH}`,
         `--load-extension=${EXTENSION_PATH}`,
       ],
@@ -47,22 +50,28 @@ export const test = base.extend<{
 
 export const expect = test.expect;
 
-export async function useFakeDirectory(context: BrowserContext, origin: string) {
+// The phone's Device QR code. The fake voipappz.com provisions it and signs it
+// in through the Custom Tab route, exactly like the live directory.
+export const FAKE_DEVICE_QR = 'csc:sip.test:00000000-0000-0000-0000-000000000001@VOIPAPPZ-SEALED';
+
+export async function useFakeDirectory(context: BrowserContext, origin: string, token = 'test-code') {
   await context.route('https://voipappz.com/api/acrobits?**', async (route) => {
-    const { searchParams } = new URL(route.request().url());
-    const known = searchParams.get('action') === 'extension_route'
-      && searchParams.get('origin') === origin
-      && searchParams.size === 2;
-    await route.fulfill({
-      status: known ? 200 : 404,
-      headers: { 'Access-Control-Allow-Origin': '*' },
-      json: known ? { api_origin: origin } : { error: 'Unregistered portal' },
-    });
+    const p = new URL(route.request().url()).searchParams;
+    if (p.get('action') === 'tab') {
+      const known = p.get('domain') === 'sip.test' && p.get('username') === '1001' && p.get('password') === 'secret';
+      return known
+        ? route.fulfill({ status: 302, headers: { Location: `${origin}/auth/tab?login_token=${token}` } })
+        : route.fulfill({ status: 404, body: 'Device sign-in unavailable' });
+    }
+    const known = p.get('cloud_username') === 'sip.test' && p.get('cloud_password') === '00000000-0000-0000-0000-000000000001';
+    return known
+      ? route.fulfill({ contentType: 'text/xml', body: '<account><host>sip.test</host><username>1001</username><password>secret</password></account>' })
+      : route.fulfill({ status: 404, json: { id: 'not_found', message: 'Unknown device' } });
   });
 }
 
-export async function submitSignInLink(page: Page, link: string) {
-  await page.getByRole('textbox', { name: 'Sign-in link' }).fill(link);
+export async function submitSignInLink(page: Page, link: string = FAKE_DEVICE_QR) {
+  await page.getByRole('textbox', { name: 'Device QR link' }).fill(link);
   await page.getByRole('button', { name: /^sign in$/i }).click();
 }
 
