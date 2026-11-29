@@ -45,7 +45,7 @@ function useTimer() {
   return { text: seconds === null ? '' : secondsToString(seconds), start };
 }
 
-export default function MainPage() {
+export default function MainPage({ branding }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [user, setUser] = useState(location.state?.user || null);
@@ -118,6 +118,11 @@ export default function MainPage() {
       <AppBar position="static" elevation={0}>
         <Toolbar variant="dense" sx={{ justifyContent: 'space-between', fontSize: 16 }}>
           <ConnDot realtime={realtime} />
+          {branding?.logo && (
+            <Box component="img" src={branding.logo} alt={branding.name || 'Customer logo'} referrerPolicy="no-referrer"
+              onError={(event) => { event.currentTarget.hidden = true; }}
+              sx={{ width: 48, height: 26, objectFit: 'contain', bgcolor: '#fff', borderRadius: 0.5, marginInlineEnd: 1 }} />
+          )}
           <Box sx={{ ...pill, justifyContent: 'space-between' }} data-testid="user-name">
             <Box component="img" src={userIcon} alt=""
               sx={{ marginInlineStart: -1.875, marginInlineEnd: 0.5, bgcolor: 'rgba(0,0,0,0.2)', px: 0.625, py: 0.5, borderRadius: 6, height: 25 }} />

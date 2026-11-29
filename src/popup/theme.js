@@ -6,10 +6,10 @@ import rtlPlugin from 'stylis-plugin-rtl';
 // The popup's look: the web app's palette (voipappz/app
 // packages/dashboard-ui/src/theme/tokens.js), so the extension and the portal
 // look like one product.
-export const createPopupTheme = (direction = 'ltr') => createTheme({
+export const createPopupTheme = (direction = 'ltr', color) => createTheme({
   direction,
   palette: {
-    primary: { main: '#5c6bc0', dark: '#3f4fb5', light: '#7986cb', contrastText: '#ffffff' },
+    primary: color ? { main: color } : { main: '#5c6bc0', dark: '#3f4fb5', light: '#7986cb', contrastText: '#ffffff' },
     secondary: { main: '#EEA740', dark: '#E49728', light: '#f4c27a', contrastText: '#ffffff' },
   },
   typography: { fontFamily: 'Rubik, Roboto, "Helvetica Neue", Arial, sans-serif' },

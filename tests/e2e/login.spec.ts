@@ -6,7 +6,7 @@ const PASSWORD = process.env.TEST_PASSWORD ?? '';
 
 const NEED_CREDS = 'set TEST_DOMAIN, TEST_USERNAME, and TEST_PASSWORD to run this test';
 
-const signInLink = (page) => page.getByRole('textbox', { name: 'Sign-in link' });
+const signInLink = (page) => page.getByRole('textbox', { name: 'Device QR link' });
 const logoutButton = (page) => page.getByRole('button', { name: /logout/i });
 
 async function loginWith(page, domain, username, password) {

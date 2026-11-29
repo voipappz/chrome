@@ -55,7 +55,7 @@ test.describe('Restart recovery against a mimicked node', () => {
     await popup.waitForURL(/login/);
     await useFakeDirectory(ctx, node.origin);
     await allowFakeHost(popup);
-    await submitSignInLink(popup, `${node.origin}/?login_token=test-code`);
+    await submitSignInLink(popup);
     await expect(popup.getByTestId('conn-dot')).toHaveAttribute('data-state', 'on', { timeout: 20_000 });
 
     // Restart Chrome. The new browser opens NO extension page.

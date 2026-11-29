@@ -23,14 +23,17 @@ Node 22 comes from `mise.toml`; every target runs through `mise exec`.
 
 ## How it works
 
-Generate a **Sign-in QR** from Admin → Users. Copy the one-time link into the
-extension or use a QR image. The **Device QR** dialog also offers
-**Copy phone and Chrome link**. Open that link to see the phone QR, or paste
-it into the extension to sign in. The extension checks the portal address with
-`voipappz.com`, redeems the code on the registered server, and uses that
-server for API requests and Cable.
-Chrome asks for site access if the registered server is outside the VoipAppz
-domains already granted to the extension.
+Sign in with the **Device QR**, the same one the phone app scans. Paste its
+link (`/tasks/qrcode_extension/<id>.png?va_token=...`) or the QR image into the
+extension. It does what Cloud Softphone does: reads the `csc:` code, gets the
+device's SIP account from `voipappz.com/api/acrobits`, signs in through
+`action=tab` (which redirects to the portal with a one-time `login_token`), and
+redeems that code on the portal. The portal is then used for API requests and Cable.
+Portals must be under `*.voipappz.io`, which the extension already has access to.
+
+The extension is named **VoipAppz** in Chrome. The popup loads its logo, title,
+icon and primary color from the portal's `/tasks/customer_portal_data` endpoint.
+It starts with the configured server and switches to the signed-in server.
 
 ```
 popup (index.html)            service worker (background.js)        server
@@ -94,4 +97,4 @@ origin. Run `make e2e SPEC=real-receive` with one of these setups:
 
 ## Customers
 
-One branded build per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). The build sets the extension name and the server used by that customer's live checks. Sign-in uses the portal registered for the link or QR, regardless of the build's name.
+One build profile per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). The build sets the initial server. Sign-in uses the portal the Device QR belongs to.

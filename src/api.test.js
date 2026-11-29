@@ -14,58 +14,66 @@ describe('serialize', () => {
 });
 
 describe('requests', () => {
-  it('resolves the portal centrally and sends the code only to the registered tenant', async () => {
-    localStorage.setItem('_domain', 'https://previous.example');
-    localStorage.setItem('_token', 'stale');
-    const fetch = okFetch({ token: 't', user: { uuid: 'u' } });
-    fetch.mockImplementationOnce(okFetch({ api_origin: 'https://portal.example' }));
+  const CSC = 'csc:sip.example:00000000-0000-0000-0000-000000000001@VOIPAPPZ-SEALED';
+  const XML = '<account><host>sip.example</host><username>1001</username><password>p&amp;w</password></account>';
+  const text = (body, extra = {}) => ({ ok: true, status: 200, text: () => Promise.resolve(body), ...extra });
+
+  it('signs in like the phone: Device QR -> provisioning -> Custom Tab code -> portal session', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(text(XML))
+      .mockResolvedValueOnce(text('<html>', { url: 'https://portal.example/auth/tab?login_token=one-time' }))
+      .mockImplementationOnce(okFetch({ token: 't', user: { uuid: 'u' } }));
     vi.stubGlobal('fetch', fetch);
-    const signIn = await resolveSignInLink('https://portal.example/?login_token=one-time');
+    const signIn = await resolveSignInLink(CSC);
     expect(signIn).toEqual({ domain: 'https://portal.example', token: 'one-time' });
     await expect(redeemSignInLink(signIn)).resolves.toEqual({ token: 't', user: { uuid: 'u' } });
-    const [[directoryUrl, directoryInit], [url, init]] = fetch.mock.calls;
-    expect(directoryUrl.origin).toBe('https://voipappz.com');
-    expect(directoryUrl.pathname).toBe('/api/acrobits');
-    expect(Object.fromEntries(directoryUrl.searchParams)).toEqual({
-      action: 'extension_route', origin: 'https://portal.example',
+
+    const [[provisionUrl, provisionInit], [tabUrl], [redeemUrl, redeemInit]] = fetch.mock.calls;
+    expect(provisionUrl.origin).toBe('https://voipappz.com');
+    expect(Object.fromEntries(provisionUrl.searchParams)).toEqual({
+      cloud_username: 'sip.example', cloud_password: '00000000-0000-0000-0000-000000000001',
     });
-    expect(directoryInit.body).toBeUndefined();
-    expect(directoryInit.headers.Authorization).toBeUndefined();
-    expect(String(url)).toBe('https://portal.example/auth/user_qr_login');
-    expect(init.headers['Content-Type']).toBe('application/x-www-form-urlencoded');
-    expect(Object.fromEntries(new URLSearchParams(init.body))).toEqual({ token: 'one-time' });
-    expect(init.method).toBe('POST');
-    expect(init.redirect).toBe('error');
-    expect(init.headers.Authorization).toBeUndefined();
+    expect(provisionInit.headers.Authorization).toBeUndefined();
+    expect(Object.fromEntries(new URL(tabUrl).searchParams)).toEqual({
+      action: 'tab', domain: 'sip.example', username: '1001', password: 'p&w',
+    });
+    expect(String(redeemUrl)).toBe('https://portal.example/auth/user_qr_login');
+    expect(Object.fromEntries(new URLSearchParams(redeemInit.body))).toEqual({ token: 'one-time' });
   });
 
-  it('does not redeem a link when the directory returns a different server', async () => {
-    const fetch = okFetch({ api_origin: 'https://other.example' });
+  it('downloads and decodes a Device QR link', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, blob: () => Promise.resolve('png') })
+      .mockResolvedValueOnce(text(XML))
+      .mockResolvedValueOnce(text('', { url: 'https://portal.example/auth/tab?login_token=x' }));
     vi.stubGlobal('fetch', fetch);
-    await expect(resolveSignInLink('https://portal.example/?login_token=code')).rejects.toThrow('does not match');
-    expect(fetch).toHaveBeenCalledTimes(1);
+    const decode = vi.fn().mockResolvedValue(CSC);
+    const link = 'https://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png?va_token=v';
+    await expect(resolveSignInLink(link, { decode })).resolves.toEqual({ domain: 'https://portal.example', token: 'x' });
+    expect(String(fetch.mock.calls[0][0])).toBe(link);
+    expect(decode).toHaveBeenCalledWith('png');
   });
 
-  it.each(['http://portal.example/?login_token=code', 'https://portal.example/?login_token=a&login_token=b'])(
-    'rejects an invalid sign-in link without making a request (%s)', async (link) => {
+  it('explains an expired Device QR link', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 401 }));
+    const link = 'https://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png?va_token=old';
+    await expect(resolveSignInLink(link)).rejects.toThrow('expired');
+  });
+
+  it.each(['https://portal.example/?login_token=code', 'http://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png', 'csc:bad'])(
+    'rejects what is not a Device QR without a request (%s)', async (value) => {
       const fetch = vi.fn();
       vi.stubGlobal('fetch', fetch);
-      await expect(resolveSignInLink(link)).rejects.toThrow('Sign-in QR dialog');
+      await expect(resolveSignInLink(value)).rejects.toThrow('Device QR');
       expect(fetch).not.toHaveBeenCalled();
     },
   );
 
-  it('uses the one-time sign-in code from a shared Device QR link', async () => {
-    const fetch = okFetch({ api_origin: 'https://portal.example' });
-    vi.stubGlobal('fetch', fetch);
-    const deviceUrl = 'https://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png?va_token=phone-code';
-    await expect(resolveSignInLink(`${deviceUrl}#login_token=chrome-code`)).resolves.toEqual({
-      domain: 'https://portal.example', token: 'chrome-code',
-    });
-    expect(fetch.mock.calls[0][0].searchParams.get('origin')).toBe('https://portal.example');
-    await expect(resolveSignInLink(deviceUrl)).rejects.toThrow('Copy phone and Chrome link');
-    await expect(resolveSignInLink('csc:device')).rejects.toThrow('Copy phone and Chrome link');
-    expect(fetch).toHaveBeenCalledTimes(1);
+  it('fails when the Custom Tab sign-in does not redirect to a portal', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(text(XML))
+      .mockResolvedValueOnce({ ok: false, status: 404, url: 'https://voipappz.com/api/acrobits?action=tab', text: () => Promise.resolve('') }));
+    await expect(resolveSignInLink(CSC)).rejects.toThrow('HTTP 404');
   });
 
   it('sends the raw token as Authorization', async () => {
