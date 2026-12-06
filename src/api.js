@@ -94,23 +94,43 @@ function xmlField(xml, tag) {
 }
 
 /**
- * Device QR (link, image or csc: text) -> { domain, token }:
+ * The server will not sign this device in: it is not provisioned, its Device QR
+ * credentials changed, or the portal refused it. Retrying will not help; any
+ * other failure (offline, a 5xx) is worth retrying.
+ */
+export class SignInRefused extends Error {}
+
+/**
+ * Device QR (link, image or csc: text) -> { domain, token, device }:
  *   1. GET voipappz.com/api/acrobits?cloud_username&cloud_password -> the device's SIP account
  *   2. GET voipappz.com/api/acrobits?action=tab -> redirects to <portal>/auth/tab?login_token=...
  * redeemSignInLink then trades the one-time token for a session on that portal.
+ *
+ * `device` is the Device QR's own code. Like the phone, the extension keeps it:
+ * it is the lasting credential, and the worker trades it for a fresh session
+ * whenever the server refuses the current one (renew.js), so an agent who
+ * signed in once stays signed in until they sign out.
  */
 export async function resolveSignInLink(input, { decode = decodeQrImage } = {}) {
-  const code = await deviceCode(input, decode);
-  const xml = await request('/api/acrobits', { server: DIRECTORY, params: code, auth: false });
+  const device = await deviceCode(input, decode);
+  return { ...(await signInLinkFor(device)), device };
+}
+
+/** A stored Device QR code -> a one-time { domain, token }. */
+export async function signInLinkFor(device) {
+  const xml = await request('/api/acrobits', { server: DIRECTORY, params: device, auth: false });
   const account = { domain: xmlField(xml, 'host'), username: xmlField(xml, 'username'), password: xmlField(xml, 'password') };
-  if (!account.domain || !account.username || !account.password) throw new Error('This device is not set up for sign-in.');
+  if (!account.domain || !account.username || !account.password) throw new SignInRefused('This device is not set up for sign-in.');
 
   const tab = await fetch(`${DIRECTORY}/api/acrobits?${new URLSearchParams({ action: 'tab', ...account })}`, { credentials: 'omit' });
   const landed = parseUrl(tab.url);
   const domain = secureOrigin(landed);
   const token = landed?.searchParams.get('login_token');
   if (!domain || domain === DIRECTORY || !token) {
-    throw new Error(tab.ok ? 'The server did not return a sign-in code.' : `Device sign-in is unavailable (HTTP ${tab.status}).`);
+    if (tab.ok || [401, 403, 404].includes(tab.status)) {
+      throw new SignInRefused(tab.ok ? 'The server did not return a sign-in code.' : `Device sign-in is unavailable (HTTP ${tab.status}).`);
+    }
+    throw new Error(`Device sign-in is unavailable (HTTP ${tab.status}).`);
   }
   return { domain, token };
 }

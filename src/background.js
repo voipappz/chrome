@@ -2,6 +2,7 @@ import { CONFIG } from './config.js';
 import { CABLE_PROTOCOL, STALE_AFTER_MS, cableUrl, classify, identifiers, redact, subscribeCommand, withToken } from './cable.js';
 import { callFrame, routeNotification } from './realtime.js';
 import { clearSession, loadSession, saveSession } from './sessionStore.js';
+import { deviceOf, deviceRefused, renewSession } from './renew.js';
 
 // The service worker: holds the cable socket, opens screen-pop tabs, and tells
 // the popup what it knows. The behaviour is the Angular build's
@@ -12,10 +13,13 @@ let ws = null;
 let currentUuid = '';
 let currentToken = '';
 let currentUrl = '';
+let currentDomain = '';
+let currentDevice = null; // the Device QR code: signs the agent back in (renew.js)
+let renewing = null;
 let ids = null;
 let reconnectTimer = null;
 let staleTimer = null;
-let refused = false; // the server said reconnect:false (token refused): stop retrying
+let refused = false; // the server said reconnect:false (token refused): stop retrying this token
 let welcomeTimer = null;
 
 // A socket that has not been welcomed this long after it was opened is closed
@@ -54,6 +58,9 @@ function setRealtimeState({ connected, cable_ready }) {
 
 function sendState(port) {
   post(port, { event: 'realtime', ...realtimeState });
+  // The popup keeps its own copy of the token for its API calls; after a
+  // renewal it would still hold the old one.
+  if (currentUuid && currentToken) post(port, sessionFrame());
   if (lastCall) post(port, callFrame(lastCall));
 }
 
@@ -103,10 +110,13 @@ restore();
 
 async function restore() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+  // A renewal that failed for want of a network is tried again here, on the
+  // one-minute alarm.
+  if (currentUuid && refused && currentDevice) { renew(); return; }
   if (currentUuid) { openSocket(); return; }
   let s = null;
   try { s = await loadSession(store); } catch (err) { console.error('reading the stored session', err); }
-  if (s && !currentUuid) login({ data: { user_uuid: s.user_uuid, token: s.token }, cable: s.cable });
+  if (s && !currentUuid) login({ data: { user_uuid: s.user_uuid, token: s.token }, cable: s.cable, device: s.device });
 }
 
 function onConnect(port) {
@@ -119,6 +129,7 @@ function onConnect(port) {
     if (!msg) return;
     if (msg.event === 'status') sendState(port);
     else if (msg.event === 'logout') logout();
+    else if (msg.event === 'renew') renew();
     else if (msg.event === 'login' && msg.data?.user_uuid) login(msg);
   });
 }
@@ -128,9 +139,17 @@ function login(msg) {
   const token = msg.data.token || '';
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)
       && currentUuid === uuid && currentToken === token) return;
+  // The popup re-sends its stored session every time it opens, to wake a
+  // worker that lost it. A worker that holds a session it can renew is the
+  // newer of the two: the popup's copy may be a token this worker already
+  // replaced.
+  const device = deviceOf(msg.device);
+  if (!device && currentDevice && currentUuid) return;
   disconnect();
 
   currentUrl = msg.cable || cableUrl(msg.domain || CONFIG.API_ENDPOINT, CONFIG.CABLE_URL);
+  currentDomain = msg.domain || currentDomain;
+  currentDevice = device;
   currentUuid = uuid;
   currentToken = token;
   ids = identifiers(uuid);
@@ -138,7 +157,7 @@ function login(msg) {
   // Exposed on self so Playwright can check the target before a connection is
   // even attempted. Without the token.
   self._cable_url = currentUrl;
-  saveSession(store, { user_uuid: uuid, token, cable: currentUrl }).catch((err) => console.error('storing the session', err));
+  saveSession(store, { user_uuid: uuid, token, cable: currentUrl, device }).catch((err) => console.error('storing the session', err));
   chrome.alarms?.create(KEEPALIVE_ALARM, { periodInMinutes: 1 });
   openSocket();
 }
@@ -147,8 +166,55 @@ function login(msg) {
 // would sign them back in.
 function logout() {
   disconnect();
+  currentDevice = null;
   clearSession(store).catch(() => {});
   chrome.alarms?.clear(KEEPALIVE_ALARM);
+}
+
+// The server refused the token (it expired): sign in again with the Device QR,
+// as the agent did the first time, and carry on. One at a time.
+function renew() {
+  if (renewing || !currentDevice) return renewing;
+  const device = currentDevice;
+  refused = true; // no reconnect with the dead token meanwhile
+  renewing = renewSession(device).then((s) => {
+    if (currentDevice !== device) return; // signed out while this ran
+    console.info('cable: signed in again with the Device QR');
+    login({ data: { user_uuid: s.user.uuid, token: s.token }, domain: s.domain, cable: currentUrl, device });
+    broadcast(sessionFrame());
+  }).catch((err) => {
+    if (currentDevice !== device) return;
+    if (deviceRefused(err)) {
+      console.warn('cable: the Device QR no longer signs in, signing out:', err.message);
+      signedOut();
+    } else {
+      // Offline, or the server is down: the alarm tries again in a minute.
+      console.warn('cable: could not sign in again yet, retrying:', err.message);
+    }
+  }).finally(() => { renewing = null; });
+  return renewing;
+}
+
+// This worker may have been woken by the popup's copy of the session, which
+// carries no device: the stored session has it.
+async function renewOrSignOut() {
+  if (!currentDevice) {
+    const uuid = currentUuid;
+    const s = await loadSession(store).catch(() => null);
+    if (s?.device && s.user_uuid === uuid && currentUuid === uuid) currentDevice = s.device;
+  }
+  if (currentDevice) renew();
+  else if (currentUuid) signedOut();
+}
+
+// Neither the token nor the Device QR works any more: back to the sign-in page.
+function signedOut() {
+  logout();
+  broadcast({ event: 'signed_out' });
+}
+
+function sessionFrame() {
+  return { event: 'session', user_uuid: currentUuid, token: currentToken, domain: currentDomain };
 }
 
 function openSocket() {
@@ -198,10 +264,11 @@ function openSocket() {
         console.warn('cable disconnected by server:', f.reason);
         // reconnect:false is the server refusing this token (expired, or from
         // another deployment). Retrying would only be refused again.
+        // With the Device QR the worker signs in again; without one (a session
+        // stored by an older build) the agent has to.
         if (!f.reconnect) {
           refused = true;
-          clearSession(store).catch(() => {});
-          chrome.alarms?.clear(KEEPALIVE_ALARM);
+          renewOrSignOut();
         }
         break;
       case 'notification':

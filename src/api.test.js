@@ -25,7 +25,7 @@ describe('requests', () => {
       .mockImplementationOnce(okFetch({ token: 't', user: { uuid: 'u' } }));
     vi.stubGlobal('fetch', fetch);
     const signIn = await resolveSignInLink(CSC);
-    expect(signIn).toEqual({ domain: 'https://portal.example', token: 'one-time' });
+    expect(signIn).toEqual({ domain: 'https://portal.example', token: 'one-time', device: { cloud_username: expect.any(String), cloud_password: expect.any(String) } });
     await expect(redeemSignInLink(signIn)).resolves.toEqual({ token: 't', user: { uuid: 'u' } });
 
     const [[provisionUrl, provisionInit], [tabUrl], [redeemUrl, redeemInit]] = fetch.mock.calls;
@@ -49,7 +49,7 @@ describe('requests', () => {
     vi.stubGlobal('fetch', fetch);
     const decode = vi.fn().mockResolvedValue(CSC);
     const link = 'https://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png?va_token=v';
-    await expect(resolveSignInLink(link, { decode })).resolves.toEqual({ domain: 'https://portal.example', token: 'x' });
+    await expect(resolveSignInLink(link, { decode })).resolves.toMatchObject({ domain: 'https://portal.example', token: 'x' });
     expect(String(fetch.mock.calls[0][0])).toBe(link);
     expect(decode).toHaveBeenCalledWith('png');
   });

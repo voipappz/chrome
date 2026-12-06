@@ -59,7 +59,24 @@ export default function MainPage({ branding }) {
     if (!msg.call?.uuid) return;
     setCall((c) => ({ id: msg.call.uuid, status: CALL_STATUS_LABEL[msg.status] || c.status }));
   }, []);
-  const { realtime, post } = useWorker({ onCall });
+  const [sessionVersion, setSessionVersion] = useState(0);
+  const onSession = useCallback(() => setSessionVersion((v) => v + 1), []);
+  const onSignedOut = useCallback(() => { forgetSession(); navigate('/login'); }, [navigate]);
+  const { realtime, post } = useWorker({ onCall, onSession, onSignedOut });
+
+  // A 401 is an expired session: the worker signs in again with the Device QR
+  // and sends the new token, which reloads what failed (sessionVersion).
+  const expired = (err) => { if (err?.status === 401) post({ event: 'renew' }); };
+
+  useEffect(() => {
+    if (sessionVersion === 0) return;
+    getUser(currentSession().userUuid).then((u) => {
+      setUser(u);
+      setAvailability((a) => a || u.available_flag || '');
+      setStatus((st) => st || u.status || '');
+    }).catch((err) => console.error('loading user', err));
+    getBreakStatuses().then((s) => setStatuses(Array.isArray(s) ? s : [])).catch((err) => console.error('statuses', err));
+  }, [sessionVersion]);
 
   useEffect(() => {
     // Reopen the socket after MV3 tore the worker down. The worker needs the
@@ -68,7 +85,7 @@ export default function MainPage({ branding }) {
     const { userUuid, token } = currentSession();
     if (userUuid && token) post({ event: 'login', data: { user_uuid: userUuid, token }, domain: endpoint(), cable: cableEndpoint() });
 
-    const load = user ? Promise.resolve(user) : getUser(userUuid).catch((err) => { console.error('loading user', err); return {}; });
+    const load = user ? Promise.resolve(user) : getUser(userUuid).catch((err) => { console.error('loading user', err); expired(err); return {}; });
     load.then((u) => {
       setUser(u);
       // The user's own state shows as loaded, as the Angular popup bound it;
@@ -80,7 +97,7 @@ export default function MainPage({ branding }) {
         timer.start();
       }
     });
-    getBreakStatuses().then((s) => setStatuses(Array.isArray(s) ? s : [])).catch((err) => console.error('statuses', err));
+    getBreakStatuses().then((s) => setStatuses(Array.isArray(s) ? s : [])).catch((err) => { console.error('statuses', err); expired(err); });
     // Once, on open: the worker answers on the same port for the rest.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

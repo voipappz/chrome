@@ -23,7 +23,9 @@ export default function LoginPage({ branding }) {
     const data = await redeemSignInLink(signInLink);
     const { domain } = signInLink;
     rememberSession(domain, { token: data.token, userUuid: data.user.uuid });
-    tellWorker({ event: 'login', data: { ...data, user_uuid: data.user.uuid }, domain, cable: cableEndpoint() });
+    // The Device QR code goes to the worker only: it signs the agent back in
+    // when this session expires (renew.js).
+    tellWorker({ event: 'login', data: { ...data, user_uuid: data.user.uuid }, domain, cable: cableEndpoint(), device: signInLink.device });
     navigate('/main', { state: { user: data.user } });
   };
 

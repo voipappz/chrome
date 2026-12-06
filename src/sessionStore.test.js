@@ -39,6 +39,27 @@ describe('sessionStore', () => {
     expect(await loadSession(fakeArea({ [SESSION_KEY]: 'garbage' }))).toBeNull();
   });
 
+  it('keeps the Device QR the worker signs back in with', async () => {
+    const area = fakeArea();
+    const device = { cloud_username: 'cu', cloud_password: 'cp' };
+    await saveSession(area, { ...session, device: { ...device, extra: 'no' } });
+    expect(await loadSession(area)).toEqual({ ...session, device });
+  });
+
+  it('keeps the stored Device QR when the popup re-sends the session without it', async () => {
+    const device = { cloud_username: 'cu', cloud_password: 'cp' };
+    const area = fakeArea({ [SESSION_KEY]: { ...session, device } });
+    await saveSession(area, { ...session, token: 't2' });
+    expect(await loadSession(area)).toEqual({ ...session, token: 't2', device });
+  });
+
+  it("does not hand one user's Device QR to another", async () => {
+    const device = { cloud_username: 'cu', cloud_password: 'cp' };
+    const area = fakeArea({ [SESSION_KEY]: { ...session, device } });
+    await saveSession(area, { ...session, user_uuid: 'u2' });
+    expect((await loadSession(area)).device).toBeUndefined();
+  });
+
   it('clears it', async () => {
     const area = fakeArea({ [SESSION_KEY]: session });
     await clearSession(area);
