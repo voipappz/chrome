@@ -137,7 +137,9 @@ export async function signInLinkFor(device) {
 
 export async function redeemSignInLink({ domain, token }) {
   const data = await request('/auth/user_qr_login', {
-    method: 'POST', form: { token }, server: domain, auth: false, redirect: 'error',
+    // client=chrome: the server gives the extension a session that never
+    // expires (voipappz/api#362); an older server ignores it.
+    method: 'POST', form: { token, client: 'chrome' }, server: domain, auth: false, redirect: 'error',
   });
   if (!data?.token || !data.user?.uuid) throw new Error('The server did not return a user session.');
   return data;

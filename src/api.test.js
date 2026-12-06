@@ -38,7 +38,7 @@ describe('requests', () => {
       action: 'tab', domain: 'sip.example', username: '1001', password: 'p&w',
     });
     expect(String(redeemUrl)).toBe('https://portal.example/auth/user_qr_login');
-    expect(Object.fromEntries(new URLSearchParams(redeemInit.body))).toEqual({ token: 'one-time' });
+    expect(Object.fromEntries(new URLSearchParams(redeemInit.body))).toEqual({ token: 'one-time', client: 'chrome' });
   });
 
   it('downloads and decodes a Device QR link', async () => {
