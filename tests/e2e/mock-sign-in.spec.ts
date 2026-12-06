@@ -33,7 +33,7 @@ test.describe('Login page', () => {
       const request = route.request();
       const { pathname } = new URL(request.url());
       if (pathname === '/auth/user_qr_login') {
-        expect(request.postData()).toBe('token=chrome-code');
+        expect(request.postData()).toBe('token=chrome-code&client=chrome');
         return route.fulfill({ json: { token: 'test-session', user: { uuid: 'nimbus-agent', name: 'Nimbus Agent' } } });
       }
       if (pathname === devicePath) {
@@ -69,7 +69,7 @@ test.describe('Login page', () => {
       const request = route.request();
       if (new URL(request.url()).pathname === '/auth/user_qr_login') {
         expect(request.method()).toBe('POST');
-        expect(request.postData()).toBe('token=test-code');
+        expect(request.postData()).toBe('token=test-code&client=chrome');
         await route.fulfill({ json: { token: 'test-session', user: { uuid: 'qr-agent', name: 'QR Agent' } } });
       } else {
         await route.fulfill({ json: [] });

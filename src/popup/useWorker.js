@@ -1,4 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { currentSession, endpoint, rememberSession } from '../session.js';
+
+/** Stores the worker's session when it is newer than the popup's; true if it was. */
+export function adoptSession({ token, user_uuid, domain }) {
+  const mine = currentSession();
+  if (mine.token === token && mine.userUuid === user_uuid) return false;
+  rememberSession(domain || endpoint(), { token, userUuid: user_uuid });
+  return true;
+}
 
 /**
  * The popup's line to the service worker. Everything the popup shows about the
@@ -7,11 +16,15 @@ import { useEffect, useRef, useState } from 'react';
  * later is told the truth rather than reading a cached "connected" for a
  * socket that died with the worker.
  */
-export function useWorker({ onCall } = {}) {
+export function useWorker({ onCall, onSession, onSignedOut } = {}) {
   const [realtime, setRealtime] = useState({ connected: false, cable_ready: false });
   const portRef = useRef(null);
   const onCallRef = useRef(onCall);
   onCallRef.current = onCall;
+  const onSessionRef = useRef(onSession);
+  onSessionRef.current = onSession;
+  const onSignedOutRef = useRef(onSignedOut);
+  onSignedOutRef.current = onSignedOut;
 
   useEffect(() => {
     const port = chrome.runtime.connect({ name: 'main' });
@@ -20,6 +33,11 @@ export function useWorker({ onCall } = {}) {
       if (!msg?.event) return;
       if (msg.event === 'realtime') setRealtime({ connected: !!msg.connected, cable_ready: !!msg.cable_ready });
       else if (msg.event === 'call') onCallRef.current?.(msg);
+      // The worker signed in again with the Device QR: the popup's API calls
+      // need the new token too.
+      else if (msg.event === 'session' && msg.token && msg.user_uuid) {
+        if (adoptSession(msg)) onSessionRef.current?.(msg);
+      } else if (msg.event === 'signed_out') onSignedOutRef.current?.();
     };
     port.onMessage.addListener(listener);
     port.postMessage({ event: 'status' });
