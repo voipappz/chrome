@@ -29,6 +29,13 @@ extension. It does what Cloud Softphone does: reads the `csc:` code, gets the
 device's SIP account from `voipappz.com/api/acrobits`, signs in through
 `action=tab` (which redirects to the portal with a one-time `login_token`), and
 redeems that code on the portal. The portal is then used for API requests and Cable.
+
+Or sign in with the **user's sign-in QR** (admin: Users -> Sign-in QR), link
+(`https://<portal>/?login_token=...`) or image. It is already a one-time
+`login_token` for that user, so the extension redeems it on that portal directly,
+without the directory. That code lasts 10 minutes and is used once; the session it
+gets never expires. A user-QR sign-in keeps no device, so if the server ever
+refuses the session (user disabled or deleted) the agent signs in again.
 Portals must be under `*.voipappz.io`, which the extension already has access to.
 
 The extension is named **VoipAppz** in Chrome. The popup loads its logo, title,
@@ -97,4 +104,4 @@ origin. Run `make e2e SPEC=real-receive` with one of these setups:
 
 ## Customers
 
-One build profile per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). The build sets the initial server. Sign-in uses the portal the Device QR belongs to.
+One build profile per customer, from `src/customers.js`: `EXT_CUSTOMER=nimbus make build` (default `voipappz`). The build sets the initial server. Sign-in uses the portal the Device QR or user QR belongs to.

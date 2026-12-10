@@ -49,7 +49,7 @@ function secureOrigin(url) {
 // voipappz.com provisioning, the same Custom Tab sign-in.
 const DIRECTORY = 'https://voipappz.com';
 const DEVICE_QR = /^\/tasks\/qrcode_extension\/[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\.png$/i;
-const USE_DEVICE_QR = 'Use the Device QR link or image (the same one the phone app scans).';
+const USE_DEVICE_QR = "Use the Device QR or the user's sign-in QR (link or image).";
 
 export async function decodeQrImage(blob) {
   const { default: decodeQr } = await import('jsqr');
@@ -73,6 +73,15 @@ function parseDeviceCode(text) {
   const match = /^csc:([^:@\s]+):([^@\s]+)@\S+$/.exec(String(text).trim());
   if (!match) throw new Error(USE_DEVICE_QR);
   return { cloud_username: match[1], cloud_password: match[2] };
+}
+
+// The user's sign-in QR (admin: Users -> Sign-in QR): https://<portal>/?login_token=<code>,
+// a 10-minute single-use code for that user, redeemed like the Device QR's.
+function userSignInLink(text) {
+  const link = parseUrl(text);
+  const domain = secureOrigin(link);
+  const token = link?.searchParams.get('login_token');
+  return domain && token ? { domain, token } : null;
 }
 
 async function deviceCode(input, decode) {
@@ -112,7 +121,12 @@ export class SignInRefused extends Error {}
  * signed in once stays signed in until they sign out.
  */
 export async function resolveSignInLink(input, { decode = decodeQrImage } = {}) {
-  const device = await deviceCode(input, decode);
+  const text = typeof input === 'string' ? input.trim() : String(await decode(input)).trim();
+  // A user QR carries no device: nothing to renew with, and none is needed,
+  // since the chrome session it gets never expires (voipappz/api#362).
+  const user = userSignInLink(text);
+  if (user) return { ...user, device: null };
+  const device = await deviceCode(text, decode);
   return { ...(await signInLinkFor(device)), device };
 }
 

@@ -60,7 +60,21 @@ describe('requests', () => {
     await expect(resolveSignInLink(link)).rejects.toThrow('expired');
   });
 
-  it.each(['https://portal.example/?login_token=code', 'http://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png', 'csc:bad'])(
+  it("signs in with the user's sign-in QR, link or image, without the directory", async () => {
+    const fetch = vi.fn().mockImplementation(okFetch({ token: 't', user: { uuid: 'u' } }));
+    vi.stubGlobal('fetch', fetch);
+    const link = 'https://portal.example/?login_token=one-time';
+    const signIn = await resolveSignInLink(link);
+    expect(signIn).toEqual({ domain: 'https://portal.example', token: 'one-time', device: null });
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(resolveSignInLink(new Blob(['png']), { decode: vi.fn().mockResolvedValue(link) })).resolves.toEqual(signIn);
+    await redeemSignInLink(signIn);
+    const [redeemUrl, redeemInit] = fetch.mock.calls[0];
+    expect(String(redeemUrl)).toBe('https://portal.example/auth/user_qr_login');
+    expect(Object.fromEntries(new URLSearchParams(redeemInit.body))).toEqual({ token: 'one-time', client: 'chrome' });
+  });
+
+  it.each(['http://portal.example/?login_token=code', 'https://portal.example/?other=1', 'http://portal.example/tasks/qrcode_extension/00000000-0000-0000-0000-000000000001.png', 'csc:bad'])(
     'rejects what is not a Device QR without a request (%s)', async (value) => {
       const fetch = vi.fn();
       vi.stubGlobal('fetch', fetch);
